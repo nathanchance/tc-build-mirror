@@ -1,0 +1,190 @@
+diff --git a/block/blk-throttle.c b/block/blk-throttle.c
+index c5e26551956a..8e58e50bce4d 100644
+--- a/block/blk-throttle.c
++++ b/block/blk-throttle.c
+@@ -453,7 +453,8 @@ static void throtl_dequeue_tg(struct throtl_grp *tg)
+ static void throtl_schedule_pending_timer(struct throtl_service_queue *sq,
+ 					  unsigned long expires)
+ {
+-	unsigned long max_expire = jiffies + 8 * DFL_THROTL_SLICE;
++	unsigned long j = jiffies;
++	unsigned long max_expire = j + 8 * DFL_THROTL_SLICE;
+ 
+ 	/*
+ 	 * Since we are adjusting the throttle limit dynamically, the sleep
+@@ -466,7 +467,7 @@ static void throtl_schedule_pending_timer(struct throtl_service_queue *sq,
+ 		expires = max_expire;
+ 	mod_timer(&sq->pending_timer, expires);
+ 	throtl_log(sq, "schedule timer. delay=%lu jiffies=%lu",
+-		   expires - jiffies, jiffies);
++		   expires - j, j);
+ }
+ 
+ /**
+diff --git a/drivers/block/floppy.c b/drivers/block/floppy.c
+index c677d783811f..f6339d779be9 100644
+--- a/drivers/block/floppy.c
++++ b/drivers/block/floppy.c
+@@ -1830,13 +1830,14 @@ static void reset_fdc(void)
+ 
+ static void show_floppy(int fdc)
+ {
++	unsigned long j = jiffies;
+ 	int i;
+ 
+ 	pr_info("\n");
+ 	pr_info("floppy driver state\n");
+ 	pr_info("-------------------\n");
+ 	pr_info("now=%lu last interrupt=%lu diff=%lu last called handler=%ps\n",
+-		jiffies, interruptjiffies, jiffies - interruptjiffies,
++		j, interruptjiffies, j - interruptjiffies,
+ 		lasthandler);
+ 
+ 	pr_info("timeout_message=%s\n", timeout_message);
+diff --git a/drivers/misc/lkdtm/bugs.c b/drivers/misc/lkdtm/bugs.c
+index 2761685cf4f8..7c799fef89a8 100644
+--- a/drivers/misc/lkdtm/bugs.c
++++ b/drivers/misc/lkdtm/bugs.c
+@@ -472,12 +472,14 @@ struct lkdtm_cb_fam {
+ 	int array[] __counted_by(count);
+ };
+ 
+-static volatile int element_count = 4;
++static int element_count = 4;
+ 
+ static void lkdtm_FAM_BOUNDS(void)
+ {
+ 	struct lkdtm_cb_fam *inst;
+ 
++	OPTIMIZER_HIDE_VAR(element_count);
++
+ 	inst = kzalloc_flex(*inst, array, element_count + 1);
+ 	if (!inst) {
+ 		pr_err("FAIL: could not allocate test struct!\n");
+@@ -534,6 +536,8 @@ static void lkdtm_PTR_BOUNDS(void)
+ {
+ 	struct lkdtm_cb_ptr *inst;
+ 
++	OPTIMIZER_HIDE_VAR(element_count);
++
+ 	inst = kzalloc_obj(*inst);
+ 	if (!inst) {
+ 		pr_err("FAIL: could not allocate struct lkdtm_cb_ptr!\n");
+diff --git a/drivers/misc/lkdtm/usercopy.c b/drivers/misc/lkdtm/usercopy.c
+index 67db57249a34..6c561dc1bcaa 100644
+--- a/drivers/misc/lkdtm/usercopy.c
++++ b/drivers/misc/lkdtm/usercopy.c
+@@ -19,10 +19,15 @@
+  * hardened usercopy checks by added "unconst" to all the const copies,
+  * and making sure "cache_size" isn't optimized into a const.
+  */
++#define CACHE_SIZE 1024
+ static volatile size_t unconst;
+-static volatile size_t cache_size = 1024;
++static volatile size_t cache_size = CACHE_SIZE;
+ static struct kmem_cache *whitelist_cache;
+ 
++/* Whitelisted window in buffer, from kmem_cache_create_usercopy. */
++static volatile size_t cache_whitelist_offset = CACHE_SIZE / 4;
++static volatile size_t cache_whitelist_size = CACHE_SIZE / 16;
++
+ static const unsigned char test_text[] = "This is a test.\n";
+ 
+ /*
+@@ -204,7 +209,6 @@ static void do_usercopy_slab_whitelist(bool to_user)
+ 	unsigned long user_alloc;
+ 	unsigned char *buf = NULL;
+ 	unsigned char __user *user_addr;
+-	size_t offset, size;
+ 
+ 	/* Make sure cache was prepared. */
+ 	if (!whitelist_cache) {
+@@ -233,31 +237,31 @@ static void do_usercopy_slab_whitelist(bool to_user)
+ 
+ 	memset(buf, 'B', cache_size);
+ 
+-	/* Whitelisted window in buffer, from kmem_cache_create_usercopy. */
+-	offset = (cache_size / 4) + unconst;
+-	size = (cache_size / 16) + unconst;
+-
+ 	if (to_user) {
+ 		pr_info("attempting good copy_to_user inside whitelist\n");
+-		if (copy_to_user(user_addr, buf + offset, size)) {
++		if (copy_to_user(user_addr, buf + cache_whitelist_offset,
++				 cache_whitelist_size)) {
+ 			pr_warn("copy_to_user failed unexpectedly?!\n");
+ 			goto free_user;
+ 		}
+ 
+ 		pr_info("attempting bad copy_to_user outside whitelist\n");
+-		if (copy_to_user(user_addr, buf + offset - 1, size)) {
++		if (copy_to_user(user_addr, buf + cache_whitelist_offset - 1,
++				 cache_whitelist_size)) {
+ 			pr_warn("copy_to_user failed, but lacked Oops\n");
+ 			goto free_user;
+ 		}
+ 	} else {
+ 		pr_info("attempting good copy_from_user inside whitelist\n");
+-		if (copy_from_user(buf + offset, user_addr, size)) {
++		if (copy_from_user(buf + cache_whitelist_offset, user_addr,
++				   cache_whitelist_size)) {
+ 			pr_warn("copy_from_user failed unexpectedly?!\n");
+ 			goto free_user;
+ 		}
+ 
+ 		pr_info("attempting bad copy_from_user outside whitelist\n");
+-		if (copy_from_user(buf + offset - 1, user_addr, size)) {
++		if (copy_from_user(buf + cache_whitelist_offset - 1, user_addr,
++				   cache_whitelist_size)) {
+ 			pr_warn("copy_from_user failed, but lacked Oops\n");
+ 			goto free_user;
+ 		}
+@@ -428,8 +432,8 @@ void __init lkdtm_usercopy_init(void)
+ 	whitelist_cache =
+ 		kmem_cache_create_usercopy("lkdtm-usercopy", cache_size,
+ 					   0, 0,
+-					   cache_size / 4,
+-					   cache_size / 16,
++					   cache_whitelist_offset,
++					   cache_whitelist_size,
+ 					   NULL);
+ }
+ 
+diff --git a/kernel/sched/topology.c b/kernel/sched/topology.c
+index 9d3a1b8dd393..d0e95cfae33f 100644
+--- a/kernel/sched/topology.c
++++ b/kernel/sched/topology.c
+@@ -1957,6 +1957,7 @@ sd_init(struct sched_domain_topology_level *tl,
+ 	int sd_id, sd_weight, sd_flags = 0;
+ 	struct cpumask *sd_span;
+ 	u64 now = sched_clock();
++	unsigned long j;
+ 
+ 	sd_span = sched_domain_span(sd);
+ 	cpumask_and(sd_span, cpu_map, tl->mask(tl, cpu));
+@@ -1974,6 +1975,7 @@ sd_init(struct sched_domain_topology_level *tl,
+ #endif
+ 	sd_flags |= asym_cpu_capacity_classify(sd_span, cpu_map);
+ 
++	j = jiffies;
+ 	*sd = (struct sched_domain){
+ 		.min_interval		= sd_weight,
+ 		.max_interval		= 2*sd_weight,
+@@ -1995,7 +1997,7 @@ sd_init(struct sched_domain_topology_level *tl,
+ 					| sd_flags
+ 					,
+ 
+-		.last_balance		= jiffies,
++		.last_balance		= j,
+ 		.balance_interval	= sd_weight,
+ 
+ 		/* 50% success rate */
+@@ -2005,7 +2007,7 @@ sd_init(struct sched_domain_topology_level *tl,
+ 		.newidle_stamp		= now,
+ 
+ 		.max_newidle_lb_cost	= 0,
+-		.last_decay_max_lb_cost	= jiffies,
++		.last_decay_max_lb_cost	= j,
+ 		.child			= child,
+ 		.name			= tl->name,
+ 	};
