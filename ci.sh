@@ -29,6 +29,27 @@ function parse_parameters() {
     done
 }
 
+git_mirror_probed=0
+git_mirror_args=()
+function check_mirror() {
+    if [[ "$git_mirror_probed" = "1" ]]; then
+        return 0
+    fi
+
+    echo "[+] Checking if mirror is available"
+    if ping -c1 -w3 10.0.1.5 >/dev/null 2>&1; then
+        echo "[+] Mirror is available"
+        git_mirror_args+=(
+            -c url.http://10.0.1.5:50000/git/.insteadOf=https://git.kernel.org/
+            -c url.http://10.0.1.5:50000/git/.insteadOf=https://github.com/
+        )
+    else
+        echo "[-] Mirror is unavailable"
+    fi
+
+    git_mirror_probed=1
+}
+
 function do_all() {
     do_deps
     do_llvm
@@ -63,6 +84,7 @@ function do_deps() {
         gcc \
         g++ \
         git \
+        iputils-ping \
         libelf-dev \
         libssl-dev \
         lld \
@@ -79,11 +101,13 @@ function do_kernel() {
     local branch=linux-rolling-stable
     local linux=$src/$branch
 
+    check_mirror
     if [[ -d $linux ]]; then
-        git -C "$linux" fetch --depth=1 origin $branch
+        git -C "$linux" "${git_mirror_args[@]}" fetch --depth=1 origin $branch
         git -C "$linux" reset --hard FETCH_HEAD
     else
         git clone \
+            "${git_mirror_args[@]}" \
             --branch "$branch" \
             --depth=1 \
             --single-branch \
@@ -111,6 +135,23 @@ function do_llvm() {
     extra_args=()
     [[ -n ${GITHUB_ACTIONS:-} ]] && extra_args+=(--no-ccache)
 
+    check_mirror
+
+    local branch=release/23.x
+    local llvm=$src/llvm-project
+    if [[ -d $llvm ]]; then
+        git -C "$llvm" "${git_mirror_args[@]}" fetch --depth=1 origin $branch
+        git -C "$llvm" reset --hard FETCH_HEAD
+    else
+        git clone \
+            "${git_mirror_args[@]}" \
+            --branch "$branch" \
+            --depth=1 \
+            --single-branch \
+            https://github.com/llvm/llvm-project.git \
+            "$llvm"
+    fi
+
     "$base"/build-llvm.py \
         --assertions \
         --build-stage1-only \
@@ -119,11 +160,10 @@ function do_llvm() {
         --distribution-profile rust \
         --install-folder "$install" \
         --install-target distribution \
+        --llvm-folder "$llvm" \
         --multicall \
         --projects clang lld \
         --quiet-cmake \
-        --ref release/23.x \
-        --shallow-clone \
         --show-build-commands \
         --targets "${llvm_targets[@]}" \
         "${extra_args[@]}"
