@@ -19,18 +19,6 @@ case "$(uname -m)" in
         ;;
 esac
 
-echo "[+] Checking if mirror is available"
-git_mirror_args=()
-if ping -c1 -w3 10.0.1.5 >/dev/null 2>&1; then
-    echo "[+] Mirror is available"
-    git_mirror_args+=(
-        -c url.http://10.0.1.5:50000/git/.insteadOf=https://git.kernel.org/
-        -c url.http://10.0.1.5:50000/git/.insteadOf=https://github.com/
-    )
-else
-    echo "[-] Mirror is unavailable"
-fi
-
 function parse_parameters() {
     while (($#)); do
         case $1 in
@@ -39,6 +27,20 @@ function parse_parameters() {
         esac
         shift
     done
+}
+
+function check_mirror() {
+    echo "[+] Checking if mirror is available"
+    git_mirror_args=()
+    if ping -c1 -w3 10.0.1.5; then
+        echo "[+] Mirror is available"
+        git_mirror_args+=(
+            -c url.http://10.0.1.5:50000/git/.insteadOf=https://git.kernel.org/
+            -c url.http://10.0.1.5:50000/git/.insteadOf=https://github.com/
+        )
+    else
+        echo "[-] Mirror is unavailable"
+    fi
 }
 
 function do_all() {
@@ -75,6 +77,7 @@ function do_deps() {
         gcc \
         g++ \
         git \
+        iputils-ping \
         libelf-dev \
         libssl-dev \
         lld \
@@ -85,6 +88,8 @@ function do_deps() {
         texinfo \
         xz-utils \
         zlib1g-dev
+
+    check_mirror
 }
 
 function do_kernel() {
