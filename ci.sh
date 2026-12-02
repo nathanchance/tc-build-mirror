@@ -18,6 +18,7 @@ case "$(uname -m)" in
         kernel_target=${llvm_targets[0]}
         ;;
 esac
+git_mirror_args=()
 
 function parse_parameters() {
     while (($#)); do
@@ -30,9 +31,12 @@ function parse_parameters() {
 }
 
 function check_mirror() {
+    if [ -n "${git_mirror_args[*]}" ]; then
+        return 0
+    fi
+
     echo "[+] Checking if mirror is available"
-    git_mirror_args=()
-    if ping -c1 -w3 10.0.1.5; then
+    if ping -c1 -w3 10.0.1.5 >/dev/null 2>&1; then
         echo "[+] Mirror is available"
         git_mirror_args+=(
             -c url.http://10.0.1.5:50000/git/.insteadOf=https://git.kernel.org/
@@ -88,14 +92,13 @@ function do_deps() {
         texinfo \
         xz-utils \
         zlib1g-dev
-
-    check_mirror
 }
 
 function do_kernel() {
     local branch=linux-rolling-stable
     local linux=$src/$branch
 
+    check_mirror
     if [[ -d $linux ]]; then
         git -C "$linux" "${git_mirror_args[@]}" fetch --depth=1 origin $branch
         git -C "$linux" reset --hard FETCH_HEAD
@@ -128,6 +131,8 @@ EOF
 function do_llvm() {
     extra_args=()
     [[ -n ${GITHUB_ACTIONS:-} ]] && extra_args+=(--no-ccache)
+
+    check_mirror
 
     local branch=release/23.x
     local llvm=$src/llvm-project
